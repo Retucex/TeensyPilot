@@ -1,10 +1,18 @@
-#include <Servo.h>
 #include <Wire.h>
 #include <Adafruit_Sensor.h>
 #include <Adafruit_BNO055.h>
 #include <utility/imumaths.h>
+#ifdef ENABLE_MOTORS
+#include <Servo.h>
+#endif
+#ifdef ENABLE_RADIO
 #include <RH_RF95.h>
+#endif
+#ifdef ENABLE_GPS
 #include <Adafruit_GPS.h>
+#endif
+
+#include "config.h"
 
 // ── Serial Debug ────────────────────────────────────────────────────────────
 #define SERIAL_DEBUG
@@ -19,48 +27,15 @@
 #define PFLOAT(x, y)
 #endif
 
-// ── Pin Assignments ─────────────────────────────────────────────────────────
-// Motors
-#define BACK_LEFT_MOTOR_SIGNAL  36
-#define BACK_RIGHT_MOTOR_SIGNAL 37
-#define FRONT_LEFT_MOTOR_SIGNAL 28
-#define FRONT_RIGHT_MOTOR_SIGNAL 29
-
-// RC Channels
-#define CHANNEL1_SIGNAL 9  // Roll
-#define CHANNEL2_SIGNAL 8  // Pitch
-#define CHANNEL3_SIGNAL 7  // Speed
-#define CHANNEL4_SIGNAL 6  // Yaw
-#define CHANNEL5_SIGNAL 5  // Mode
-#define CHANNEL6_SIGNAL 4  // Arm
-
-// Radio
-#define RFM95_CS  24
-#define RFM95_RST 25
-#define RFM95_INT 26
-
 // ── Configuration ───────────────────────────────────────────────────────────
-#define RF95_FREQ 434.0
+// Pins, gains, mixer bias and clamps are in config.h.
 #define SERIAL_BAUD 115200
 #define PULSE_TIMEOUT 20000
-#define ARM_THRESHOLD 1900
 
 #define PID_HISTORY_SIZE 10
 #define THROTTLE_AVG_SIZE 5
 #define CHANNEL_ROUND_ROBIN 5
 #define RADIO_TRANSMIT_INTERVAL 10
-
-const float MOTOR_BIAS[] = { 1.0, 1.0, 1.0, 1.0 }; // FL, FR, BL, BR
-enum MotorIndex { FL = 0, FR, BL, BR };
-
-const float KP = 0.5;
-const float KI = 0.1;
-const float KD = 0.05;
-const float THROTTLE_OFFSET = 0;
-const float CLAMP_MIN = 1000;
-const float CLAMP_MAX = 2000;
-const float I_CLAMP = 50.0;
-const float YAW_RATE_MAX = 180.0; // deg/s at full stick deflection
 
 // ── Data Types ──────────────────────────────────────────────────────────────
 struct Orientation {
@@ -103,10 +78,16 @@ union RadioPacket {
 };
 
 // ── Global State ────────────────────────────────────────────────────────────
-Servo escFL, escFR, escBL, escBR;
 Adafruit_BNO055 bno = Adafruit_BNO055(55);
+#ifdef ENABLE_MOTORS
+Servo escFL, escFR, escBL, escBR;
+#endif
+#ifdef ENABLE_RADIO
 RH_RF95 rf95(RFM95_CS, RFM95_INT);
+#endif
+#ifdef ENABLE_GPS
 Adafruit_GPS GPS(&Serial1);
+#endif
 
 unsigned int loopIndex = 0;
 int channelValues[6] = {};        // ch1–ch6
@@ -138,7 +119,7 @@ Orientation getOrientation() {
 
 // ── PID ─────────────────────────────────────────────────────────────────────
 
-PidResult computePid(PidState &state, float current, float gyroRate, unsigned int idx) {
+PidResult computePid(PidState &state, const PidGains &gains, float current, float gyroRate, unsigned int idx) {
     float error = state.target - current;
 
     float errorSum = 0;
@@ -148,9 +129,9 @@ PidResult computePid(PidState &state, float current, float gyroRate, unsigned in
     errorSum = clamp(errorSum, -I_CLAMP, I_CLAMP);
 
     PidResult result;
-    result.p = KP * error;
-    result.i = KI * errorSum;
-    result.d = -KD * gyroRate;
+    result.p = gains.kp * error;
+    result.i = gains.ki * errorSum;
+    result.d = -gains.kd * gyroRate;
     result.output = result.p + result.i + result.d;
 
     state.errors[idx % PID_HISTORY_SIZE] = error;
@@ -158,6 +139,7 @@ PidResult computePid(PidState &state, float current, float gyroRate, unsigned in
 }
 
 // ── Radio ───────────────────────────────────────────────────────────────────
+#ifdef ENABLE_RADIO
 
 void initRadio() {
     while (!rf95.init()) {
@@ -182,7 +164,10 @@ void transmit(uint8_t *packet, int size) {
     }
 }
 
+#endif // ENABLE_RADIO
+
 // ── RC Input ────────────────────────────────────────────────────────────────
+#ifdef ENABLE_RC
 
 void readChannelInputs() {
     // Throttle (ch3) is read every loop and averaged
@@ -206,7 +191,10 @@ void readChannelInputs() {
     channelValues[channelIdx[slot]] = pulseIn(channelPins[slot], HIGH, PULSE_TIMEOUT);
 }
 
+#endif // ENABLE_RC
+
 // ── Motor Output ────────────────────────────────────────────────────────────
+#ifdef ENABLE_MOTORS
 
 void writeMotors(float fl, float fr, float bl, float br) {
     if (channelValues[5] >= ARM_THRESHOLD) {
@@ -222,8 +210,11 @@ void writeMotors(float fl, float fr, float bl, float br) {
     }
 }
 
+#endif // ENABLE_MOTORS
+
 // ── Telemetry ───────────────────────────────────────────────────────────────
 
+#ifdef ENABLE_RADIO
 void transmitTelemetry(float fl, float fr, float bl, float br,
                        const Orientation &ori,
                        const PidResult &pitch, const PidResult &roll, const PidResult &yaw) {
@@ -252,6 +243,7 @@ void transmitTelemetry(float fl, float fr, float bl, float br,
 
     transmit(pack.bytes, sizeof(pack.bytes));
 }
+#endif // ENABLE_RADIO
 
 void printSerialDebug(float fl, float fr, float bl, float br,
                       const Orientation &ori,
@@ -296,48 +288,59 @@ void setup() {
     Serial.begin(SERIAL_BAUD);
 #endif
 
+#ifdef ENABLE_MOTORS
     escFL.attach(FRONT_LEFT_MOTOR_SIGNAL);
     escFR.attach(FRONT_RIGHT_MOTOR_SIGNAL);
     escBL.attach(BACK_LEFT_MOTOR_SIGNAL);
     escBR.attach(BACK_RIGHT_MOTOR_SIGNAL);
+#endif
 
+#ifdef ENABLE_RC
     pinMode(CHANNEL1_SIGNAL, INPUT);
     pinMode(CHANNEL2_SIGNAL, INPUT);
     pinMode(CHANNEL3_SIGNAL, INPUT);
     pinMode(CHANNEL4_SIGNAL, INPUT);
     pinMode(CHANNEL5_SIGNAL, INPUT);
     pinMode(CHANNEL6_SIGNAL, INPUT);
+#endif
 
     if (!bno.begin()) {
         PLN(F("Unable to start IMU"));
         while (1);
     }
 
-    // No radio for now
-    //initRadio();
+#ifdef ENABLE_RADIO
+    initRadio();
+#endif
 
     delay(1000);
     bno.setExtCrystalUse(true);
 
-    // Arm ESCs at zero
+    // Arm ESCs at zero. The delay stays in every build so startup timing matches.
+#ifdef ENABLE_MOTORS
     writeMotors(0, 0, 0, 0);
+#endif
     delay(2000);
 
-    // GPS init
+#ifdef ENABLE_GPS
     GPS.begin(9600);
     GPS.sendCommand(PMTK_SET_NMEA_OUTPUT_RMCGGA);
     GPS.sendCommand(PMTK_SET_NMEA_UPDATE_1HZ);
+#endif
 }
 
 void loop() {
     Orientation orientation = getOrientation();
 
-    // No Channel input for now — use safe defaults
-    // readChannelInputs();
+#ifdef ENABLE_RC
+    readChannelInputs();
+#else
+    // No RC receiver: hold the sticks at safe defaults
     channelValues[0] = 1500; // Roll mid-stick
     channelValues[1] = 1500; // Pitch mid-stick
     channelValues[2] = 1000; // Throttle minimum
     channelValues[3] = 1500; // Yaw mid-stick
+#endif
 
     // Detect arm transition and reset PID state
     bool isArmed = channelValues[5] >= ARM_THRESHOLD;
@@ -366,8 +369,8 @@ void loop() {
     }
 
     // Compute PID for each axis
-    PidResult pitch = computePid(pitchPid, orientation.pitch, orientation.pitchRate, loopIndex);
-    PidResult roll  = computePid(rollPid,  orientation.roll,  orientation.rollRate, loopIndex);
+    PidResult pitch = computePid(pitchPid, PITCH_GAINS, orientation.pitch, orientation.pitchRate, loopIndex);
+    PidResult roll  = computePid(rollPid,  ROLL_GAINS,  orientation.roll,  orientation.rollRate, loopIndex);
 
     // Wrap yaw error to [-180, 180]
     float rawYawError = yawPid.target - orientation.yaw;
@@ -376,7 +379,7 @@ void loop() {
     // Temporarily set target so computePid sees the wrapped error
     float savedYawTarget = yawPid.target;
     yawPid.target = orientation.yaw + rawYawError;
-    PidResult yaw = computePid(yawPid, orientation.yaw, orientation.yawRate, loopIndex);
+    PidResult yaw = computePid(yawPid, YAW_GAINS, orientation.yaw, orientation.yawRate, loopIndex);
     yawPid.target = savedYawTarget;
 
     // Mix PID outputs into motor commands
@@ -386,33 +389,36 @@ void loop() {
     float bl = clamp((throttle - pitch.output - roll.output + yaw.output) * MOTOR_BIAS[BL], CLAMP_MIN, CLAMP_MAX);
     float br = clamp((throttle - pitch.output + roll.output - yaw.output) * MOTOR_BIAS[BR], CLAMP_MIN, CLAMP_MAX);
 
-    // No motor output for now
-    //writeMotors(fl, fr, bl, br);
+#ifdef ENABLE_MOTORS
+    writeMotors(fl, fr, bl, br);
+#endif
 
     loopIndex++;
 
-    // Radio telemetry every N loops
-    // No radio for now
-    // if (loopIndex % RADIO_TRANSMIT_INTERVAL == 0) {
-    //     transmitTelemetry(fl, fr, bl, br, orientation, pitch, roll, yaw);
-    // }
+#ifdef ENABLE_RADIO
+    if (loopIndex % RADIO_TRANSMIT_INTERVAL == 0) {
+        transmitTelemetry(fl, fr, bl, br, orientation, pitch, roll, yaw);
+    }
+#endif
 
     printSerialDebug(fl, fr, bl, br, orientation, pitch, roll, yaw);
 
+#ifdef ENABLE_GPS
     // Read and print GPS data
-    // while (Serial1.available()) {
-    //     char c = GPS.read();
-    //     P(c); // raw NMEA dump for debugging
-    //     if (GPS.newNMEAreceived()) {
-    //         GPS.parse(GPS.lastNMEA());
-    //         P(F("GPS: Fix=")); P((int)GPS.fix);
-    //         P(F(" Sats=")); P((int)GPS.satellites);
-    //         if (GPS.fix) {
-    //             P(F(" Lat=")); PFLOAT(GPS.latitudeDegrees, 6);
-    //             P(F(" Lon=")); PFLOAT(GPS.longitudeDegrees, 6);
-    //             P(F(" Alt=")); PFLOAT(GPS.altitude, 1);
-    //         }
-    //         PLN("");
-    //     }
-    // }
+    while (Serial1.available()) {
+        char c = GPS.read();
+        P(c); // raw NMEA dump for debugging
+        if (GPS.newNMEAreceived()) {
+            GPS.parse(GPS.lastNMEA());
+            P(F("GPS: Fix=")); P((int)GPS.fix);
+            P(F(" Sats=")); P((int)GPS.satellites);
+            if (GPS.fix) {
+                P(F(" Lat=")); PFLOAT(GPS.latitudeDegrees, 6);
+                P(F(" Lon=")); PFLOAT(GPS.longitudeDegrees, 6);
+                P(F(" Alt=")); PFLOAT(GPS.altitude, 1);
+            }
+            PLN("");
+        }
+    }
+#endif
 }
