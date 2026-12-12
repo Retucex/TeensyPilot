@@ -38,6 +38,11 @@ constexpr PidGains PITCH_GAINS = { 0.5f, 0.1f, 0.05f };
 constexpr PidGains ROLL_GAINS  = { 0.5f, 0.1f, 0.05f };
 constexpr PidGains YAW_GAINS   = { 0.5f, 0.1f, 0.05f };
 
+// RC stick pulse range, µs
+constexpr int STICK_MIN_US = 1000;
+constexpr int STICK_MAX_US = 2000;
+
+constexpr int MAX_TILT_ANGLE = 45; // degrees, pitch and roll at full stick deflection
 constexpr float I_CLAMP      = 50.0f;
 constexpr float YAW_RATE_MAX = 180.0f; // deg/s at full stick deflection
 

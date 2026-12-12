@@ -1,0 +1,5 @@
+{
+  "name": "flight_core",
+  "version": "0.1.0",
+  "description": "Hardware-independent flight control logic. No Arduino dependency: builds for the Teensy and for host tests."
+}

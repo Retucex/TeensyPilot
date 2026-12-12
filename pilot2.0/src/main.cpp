@@ -13,6 +13,10 @@
 #endif
 
 #include "config.h"
+#include "angle_wrap.h"
+#include "flight_math.h"
+#include "mix.h"
+#include "setpoint.h"
 
 // ── Serial Debug ────────────────────────────────────────────────────────────
 #define SERIAL_DEBUG
@@ -102,12 +106,6 @@ bool headerPrinted = false;
 unsigned long lastLoopMicros = 0;
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
-
-float clamp(float in, float min, float max) {
-    if (in < min) return min;
-    if (in > max) return max;
-    return in;
-}
 
 Orientation getOrientation() {
     sensors_event_t event;
@@ -353,41 +351,31 @@ void loop() {
     wasArmed = isArmed;
 
     // Map RC stick inputs to target angles
-    rollPid.target  = -map(channelValues[0], 1000, 2000, -45, 45);
-    pitchPid.target = -map(channelValues[1], 1000, 2000, -45, 45);
+    rollPid.target  = stickToAngleSetpoint(channelValues[0]);
+    pitchPid.target = stickToAngleSetpoint(channelValues[1]);
 
     // Yaw stick controls rotation rate, integrated into heading target
     unsigned long nowMicros = micros();
     float dt = (nowMicros - lastLoopMicros) / 1000000.0f;
     lastLoopMicros = nowMicros;
     if (dt > 0 && dt < 0.1f) { // sanity check
-        float yawStickRate = map(channelValues[3], 1000, 2000, -YAW_RATE_MAX, YAW_RATE_MAX);
-        yawPid.target += yawStickRate * dt;
-        // Keep target in [0, 360)
-        if (yawPid.target >= 360) yawPid.target -= 360;
-        if (yawPid.target < 0)    yawPid.target += 360;
+        float yawStickRate = stickToYawRate(channelValues[3]);
+        yawPid.target = wrapHeading(yawPid.target + yawStickRate * dt);
     }
 
     // Compute PID for each axis
     PidResult pitch = computePid(pitchPid, PITCH_GAINS, orientation.pitch, orientation.pitchRate, loopIndex);
     PidResult roll  = computePid(rollPid,  ROLL_GAINS,  orientation.roll,  orientation.rollRate, loopIndex);
 
-    // Wrap yaw error to [-180, 180]
-    float rawYawError = yawPid.target - orientation.yaw;
-    if (rawYawError > 180)  rawYawError -= 360;
-    if (rawYawError < -180) rawYawError += 360;
+    float yawError = wrapAngleError(yawPid.target - orientation.yaw);
     // Temporarily set target so computePid sees the wrapped error
     float savedYawTarget = yawPid.target;
-    yawPid.target = orientation.yaw + rawYawError;
+    yawPid.target = orientation.yaw + yawError;
     PidResult yaw = computePid(yawPid, YAW_GAINS, orientation.yaw, orientation.yawRate, loopIndex);
     yawPid.target = savedYawTarget;
 
-    // Mix PID outputs into motor commands
-    float throttle = channelValues[2] + THROTTLE_OFFSET;
-    float fl = clamp((throttle + pitch.output - roll.output - yaw.output) * MOTOR_BIAS[FL], CLAMP_MIN, CLAMP_MAX);
-    float fr = clamp((throttle + pitch.output + roll.output + yaw.output) * MOTOR_BIAS[FR], CLAMP_MIN, CLAMP_MAX);
-    float bl = clamp((throttle - pitch.output - roll.output + yaw.output) * MOTOR_BIAS[BL], CLAMP_MIN, CLAMP_MAX);
-    float br = clamp((throttle - pitch.output + roll.output - yaw.output) * MOTOR_BIAS[BR], CLAMP_MIN, CLAMP_MAX);
+    Mix mix = computeMix(channelValues[2], { pitch.output, roll.output, yaw.output });
+    float fl = mix.fl, fr = mix.fr, bl = mix.bl, br = mix.br;
 
 #ifdef ENABLE_MOTORS
     writeMotors(fl, fr, bl, br);
