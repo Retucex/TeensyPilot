@@ -16,6 +16,7 @@
 #include "angle_wrap.h"
 #include "flight_math.h"
 #include "mix.h"
+#include "pid.h"
 #include "setpoint.h"
 
 // ── Serial Debug ────────────────────────────────────────────────────────────
@@ -36,7 +37,6 @@
 #define SERIAL_BAUD 115200
 #define PULSE_TIMEOUT 20000
 
-#define PID_HISTORY_SIZE 10
 #define THROTTLE_AVG_SIZE 5
 #define CHANNEL_ROUND_ROBIN 5
 #define RADIO_TRANSMIT_INTERVAL 10
@@ -49,18 +49,6 @@ struct Orientation {
     float pitchRate;
     float rollRate;
     float yawRate;
-};
-
-struct PidState {
-    float errors[PID_HISTORY_SIZE];
-    float target;
-};
-
-struct PidResult {
-    float p;
-    float i;
-    float d;
-    float output;
 };
 
 struct Data {
@@ -97,9 +85,12 @@ unsigned int loopIndex = 0;
 int channelValues[6] = {};        // ch1–ch6
 int throttleHistory[THROTTLE_AVG_SIZE] = {};
 
-PidState pitchPid = {};
-PidState rollPid = {};
-PidState yawPid = {};
+AxisPid pitchPid(PITCH_GAINS);
+AxisPid rollPid(ROLL_GAINS);
+AxisPid yawPid(YAW_GAINS);
+float pitchTarget = 0;
+float rollTarget = 0;
+float yawTarget = 0;
 
 bool wasArmed = false;
 bool headerPrinted = false;
@@ -113,27 +104,6 @@ Orientation getOrientation() {
     imu::Vector<3> gyro = bno.getVector(Adafruit_BNO055::VECTOR_GYROSCOPE);
     return { event.orientation.y, event.orientation.z, event.orientation.x,
              (float)gyro.y(), (float)gyro.z(), (float)gyro.x() };
-}
-
-// ── PID ─────────────────────────────────────────────────────────────────────
-
-PidResult computePid(PidState &state, const PidGains &gains, float current, float gyroRate, unsigned int idx) {
-    float error = state.target - current;
-
-    float errorSum = 0;
-    for (int i = 0; i < PID_HISTORY_SIZE; i++) {
-        errorSum += state.errors[i];
-    }
-    errorSum = clamp(errorSum, -I_CLAMP, I_CLAMP);
-
-    PidResult result;
-    result.p = gains.kp * error;
-    result.i = gains.ki * errorSum;
-    result.d = -gains.kd * gyroRate;
-    result.output = result.p + result.i + result.d;
-
-    state.errors[idx % PID_HISTORY_SIZE] = error;
-    return result;
 }
 
 // ── Radio ───────────────────────────────────────────────────────────────────
@@ -343,16 +313,16 @@ void loop() {
     // Detect arm transition and reset PID state
     bool isArmed = channelValues[5] >= ARM_THRESHOLD;
     if (isArmed && !wasArmed) {
-        memset(pitchPid.errors, 0, sizeof(pitchPid.errors));
-        memset(rollPid.errors, 0, sizeof(rollPid.errors));
-        memset(yawPid.errors, 0, sizeof(yawPid.errors));
-        yawPid.target = orientation.yaw;
+        pitchPid.reset();
+        rollPid.reset();
+        yawPid.reset();
+        yawTarget = orientation.yaw;
     }
     wasArmed = isArmed;
 
     // Map RC stick inputs to target angles
-    rollPid.target  = stickToAngleSetpoint(channelValues[0]);
-    pitchPid.target = stickToAngleSetpoint(channelValues[1]);
+    rollTarget  = stickToAngleSetpoint(channelValues[0]);
+    pitchTarget = stickToAngleSetpoint(channelValues[1]);
 
     // Yaw stick controls rotation rate, integrated into heading target
     unsigned long nowMicros = micros();
@@ -360,19 +330,17 @@ void loop() {
     lastLoopMicros = nowMicros;
     if (dt > 0 && dt < 0.1f) { // sanity check
         float yawStickRate = stickToYawRate(channelValues[3]);
-        yawPid.target = wrapHeading(yawPid.target + yawStickRate * dt);
+        yawTarget = wrapHeading(yawTarget + yawStickRate * dt);
     }
 
     // Compute PID for each axis
-    PidResult pitch = computePid(pitchPid, PITCH_GAINS, orientation.pitch, orientation.pitchRate, loopIndex);
-    PidResult roll  = computePid(rollPid,  ROLL_GAINS,  orientation.roll,  orientation.rollRate, loopIndex);
+    PidResult pitch = pitchPid.update(pitchTarget, orientation.pitch, orientation.pitchRate);
+    PidResult roll  = rollPid.update(rollTarget, orientation.roll, orientation.rollRate);
 
-    float yawError = wrapAngleError(yawPid.target - orientation.yaw);
-    // Temporarily set target so computePid sees the wrapped error
-    float savedYawTarget = yawPid.target;
-    yawPid.target = orientation.yaw + yawError;
-    PidResult yaw = computePid(yawPid, YAW_GAINS, orientation.yaw, orientation.yawRate, loopIndex);
-    yawPid.target = savedYawTarget;
+    // Yaw sees the wrapped error: the setpoint passed is the measured heading
+    // plus that error, so the controller's own subtraction gives it back.
+    float yawError = wrapAngleError(yawTarget - orientation.yaw);
+    PidResult yaw = yawPid.update(orientation.yaw + yawError, orientation.yaw, orientation.yawRate);
 
     Mix mix = computeMix(channelValues[2], { pitch.output, roll.output, yaw.output });
     float fl = mix.fl, fr = mix.fr, bl = mix.bl, br = mix.br;
