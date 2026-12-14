@@ -14,6 +14,7 @@
 
 #include "config.h"
 #include "flight_controller.h"
+#include "telemetry_fields.h"
 
 // ── Serial Debug ────────────────────────────────────────────────────────────
 #define SERIAL_DEBUG
@@ -208,45 +209,25 @@ void transmitTelemetry(const TelemetryFrame &frame) {
 }
 #endif // ENABLE_RADIO
 
+// One CSV row per loop: time in ms, then the frame's fields in field-list order.
 void printSerialDebug(const TelemetryFrame &frame) {
-    const Mix &mix = frame.mix;
-    const Attitude &ori = frame.attitude;
-    const PidResult &pitch = frame.pitch;
-    const PidResult &roll = frame.roll;
-    const PidResult &yaw = frame.yaw;
     if (!headerPrinted) {
         headerPrinted = true;
         PLN("");
-        PLN("t,fr,fl,br,bl,pitch,roll,yaw,pp,pi,pd,rp,ri,rd,yp,yi,yd,ch1,ch2,ch3,ch4,ch5,ch6,mfl,mfr,mbl,mbr");
+        P("t");
+        for (int i = 0; i < TELEMETRY_FIELD_COUNT; i++) {
+            P(","); P(TELEMETRY_FIELD_NAMES[i]);
+        }
+        PLN("");
     }
 
-    P(millis()); P(",");
-    PFLOAT(mix.fr, 4); P(",");
-    PFLOAT(mix.fl, 4); P(",");
-    PFLOAT(mix.br, 4); P(",");
-    PFLOAT(mix.bl, 4); P(",");
-    PFLOAT(ori.pitch, 4); P(",");
-    PFLOAT(ori.roll, 4); P(",");
-    PFLOAT(ori.yaw, 4); P(",");
-    PFLOAT(pitch.p, 4); P(",");
-    PFLOAT(pitch.i, 4); P(",");
-    PFLOAT(pitch.d, 4); P(",");
-    PFLOAT(roll.p, 4); P(",");
-    PFLOAT(roll.i, 4); P(",");
-    PFLOAT(roll.d, 4); P(",");
-    PFLOAT(yaw.p, 4); P(",");
-    PFLOAT(yaw.i, 4); P(",");
-    PFLOAT(yaw.d, 4); P(",");
-    P(frame.pilot.roll); P(",");
-    P(frame.pilot.pitch); P(",");
-    P(frame.pilot.throttle); P(",");
-    P(frame.pilot.yaw); P(",");
-    P(frame.pilot.mode); P(",");
-    P(frame.pilot.arm); P(",");
-    PFLOAT(frame.motors.fl, 4); P(",");
-    PFLOAT(frame.motors.fr, 4); P(",");
-    PFLOAT(frame.motors.bl, 4); P(",");
-    PFLOAT(frame.motors.br, 4); PLN("");
+    float values[TELEMETRY_FIELD_COUNT];
+    telemetryValues(frame, values);
+    P(millis());
+    for (int i = 0; i < TELEMETRY_FIELD_COUNT; i++) {
+        P(","); PFLOAT(values[i], TELEMETRY_FIELD_DECIMALS[i]);
+    }
+    PLN("");
 }
 
 // ── Arduino Entry Points ────────────────────────────────────────────────────
