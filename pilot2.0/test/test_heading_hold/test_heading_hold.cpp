@@ -1,7 +1,6 @@
 // Characterisation: pins heading hold exactly as pilot2.0 did it before
-// extraction. The yaw stick's turn rate (whole deg/s, from the integer map)
-// is integrated into the heading setpoint, which wraps into [0, 360). A step
-// whose dt is not in (0, 0.1) s leaves the setpoint where it is.
+// extraction. The yaw stick's turn rate is integrated into the heading
+// setpoint, which wraps into [0, 360). A step whose dt is not in (0, 0.1) s leaves the setpoint where it is.
 #include <unity.h>
 #include "heading_hold.h"
 
