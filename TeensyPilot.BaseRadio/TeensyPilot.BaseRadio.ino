@@ -1,6 +1,9 @@
 #include <RadioHead.h>
 #include <RH_RF95.h>
 
+// The frame the flight controller sends, shared with pilot2.0.
+#include "../shared/telemetry_frame.h"
+
 // Serial debug
 #define SERIAL_DEBUG
 
@@ -29,42 +32,10 @@ RH_RF95 rf95(RFM95_CS, RFM95_INT);
 // Blinky on receipt
 #define LED 13
 
-// Data types
-
-struct Orientation {
-    float Pitch;
-    float Roll;
-    float Yaw;
-};
-
-struct Data {
-    uint32_t elapsed;
-    float flOutput;
-    float frOutput;
-    float blOutput;
-    float brOutput;
-    Orientation orientation;
-    float pPitch;
-    float iPitch;
-    float dPitch;
-    float pRoll;
-    float iRoll;
-    float dRoll;
-    float pYaw;
-    float iYaw;
-    float dYaw;
-    float ch1;
-    float ch2;
-    float ch3;
-    float ch4;
-    float ch5;
-    float ch6;
-};
-
-union imuPacket
+union TelemetryPacket
 {
-    Data dat;
-    uint8_t bytes[92];
+    TelemetryWire frame;
+    uint8_t bytes[TELEMETRY_WIRE_SIZE];
 };
 
 void setup()
@@ -97,8 +68,12 @@ void setup()
     // you can set transmitter powers from 5 to 23 dBm:
     rf95.setTxPower(23, false);
 
+    // Same columns as the flight controller's serial log
     PLN("");
-    P("t,fr,fl,br,bl,pitch,roll,yaw,pp,pi,pd,rp,ri,rd,ch1,ch2,ch3,ch4,ch5,ch6");
+    P("t");
+    for (int i = 0; i < TELEMETRY_FIELD_COUNT; i++) {
+        P(","); P(TELEMETRY_FIELD_NAMES[i]);
+    }
     PLN("");
 }
 
@@ -107,41 +82,23 @@ void loop()
     if (rf95.available())
     {
         // Should be a message for us now
-        imuPacket buf;
+        TelemetryPacket buf;
         uint8_t len = sizeof(buf);
         memset(buf.bytes, 0, sizeof buf);
 
-        if (rf95.recv(buf.bytes, &len))
+        if (rf95.recv(buf.bytes, &len) && len == TELEMETRY_WIRE_SIZE)
         {
             digitalWrite(LED, HIGH);
 
-            P(buf.dat.elapsed); P(",");
-            PFLOAT(buf.dat.frOutput, 4); P(",");
-            PFLOAT(buf.dat.flOutput, 4); P(",");
-            PFLOAT(buf.dat.brOutput, 4); P(",");
-            PFLOAT(buf.dat.blOutput, 4); P(",");
-            PFLOAT(buf.dat.orientation.Pitch, 4); P(",");
-            PFLOAT(buf.dat.orientation.Roll, 4); P(",");
-            PFLOAT(buf.dat.orientation.Yaw, 4); P(",");
-            PFLOAT(buf.dat.pPitch, 4); P(",");
-            PFLOAT(buf.dat.iPitch, 4); P(",");
-            PFLOAT(buf.dat.dPitch, 4); P(",");
-            PFLOAT(buf.dat.pRoll, 4); P(",");
-            PFLOAT(buf.dat.iRoll, 4); P(",");
-            PFLOAT(buf.dat.dRoll, 4); P(",");
-            PFLOAT(buf.dat.pYaw, 4); P(",");
-            PFLOAT(buf.dat.iYaw, 4); P(",");
-            PFLOAT(buf.dat.dYaw, 4); P(",");
-            P(buf.dat.ch1); P(",");
-            P(buf.dat.ch2); P(",");
-            P(buf.dat.ch3); P(",");
-            P(buf.dat.ch4); P(",");
-            P(buf.dat.ch5); P(",");
-            P(buf.dat.ch6); PLN("");
+            P(buf.frame.elapsedMs);
+            for (int i = 0; i < TELEMETRY_FIELD_COUNT; i++) {
+                P(","); PFLOAT(buf.frame.values[i], TELEMETRY_FIELD_DECIMALS[i]);
+            }
+            PLN("");
         }
         else
         {
-            Serial.println("Receive failed");
+            Serial.println("Receive failed or wrong frame size");
         }
     }
 }

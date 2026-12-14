@@ -38,38 +38,6 @@
 #define CHANNEL_ROUND_ROBIN 5
 #define RADIO_TRANSMIT_INTERVAL 10
 
-// ── Data Types ──────────────────────────────────────────────────────────────
-// Radio frame layout, as the base radio decodes it.
-struct Orientation {
-    float pitch;
-    float roll;
-    float yaw;
-    float pitchRate;
-    float rollRate;
-    float yawRate;
-};
-
-struct Data {
-    int elapsed;
-    float flOutput;
-    float frOutput;
-    float blOutput;
-    float brOutput;
-    Orientation orientation;
-    float pPitch, iPitch, dPitch;
-    float pRoll, iRoll, dRoll;
-    float pYaw, iYaw, dYaw;
-    float ch1, ch2, ch3, ch4, ch5, ch6;
-    float flCommand, frCommand, blCommand, brCommand; // after the arm check
-};
-// The base radio decodes this layout: change both together.
-static_assert(sizeof(Data) == 120, "radio frame size changed: update the base radio's decoder");
-
-union RadioPacket {
-    Data dat;
-    uint8_t bytes[sizeof(Data)];
-};
-
 // ── Global State ────────────────────────────────────────────────────────────
 Adafruit_BNO055 bno = Adafruit_BNO055(55);
 #ifdef ENABLE_MOTORS
@@ -93,12 +61,17 @@ unsigned long lastLoopMicros = 0;
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-Orientation getOrientation() {
+struct ImuReading {
+    Attitude attitude;
+    BodyRates rates;
+};
+
+ImuReading readImu() {
     sensors_event_t event;
     bno.getEvent(&event);
     imu::Vector<3> gyro = bno.getVector(Adafruit_BNO055::VECTOR_GYROSCOPE);
-    return { event.orientation.y, event.orientation.z, event.orientation.x,
-             (float)gyro.y(), (float)gyro.z(), (float)gyro.x() };
+    return { { event.orientation.y, event.orientation.z, event.orientation.x },
+             { (float)gyro.y(), (float)gyro.z(), (float)gyro.x() } };
 }
 
 // ── Radio ───────────────────────────────────────────────────────────────────
@@ -173,39 +146,8 @@ void writeMotors(float fl, float fr, float bl, float br) {
 
 #ifdef ENABLE_RADIO
 void transmitTelemetry(const TelemetryFrame &frame) {
-    const Mix &mix = frame.mix;
-    const PidResult &pitch = frame.pitch;
-    const PidResult &roll = frame.roll;
-    const PidResult &yaw = frame.yaw;
-    RadioPacket pack;
-    pack.dat.elapsed = millis();
-    pack.dat.flOutput = mix.fl;
-    pack.dat.frOutput = mix.fr;
-    pack.dat.blOutput = mix.bl;
-    pack.dat.brOutput = mix.br;
-    pack.dat.orientation = { frame.attitude.pitch, frame.attitude.roll, frame.attitude.yaw,
-                             frame.rates.pitch, frame.rates.roll, frame.rates.yaw };
-    pack.dat.pPitch = pitch.p;
-    pack.dat.iPitch = pitch.i;
-    pack.dat.dPitch = pitch.d;
-    pack.dat.pRoll = roll.p;
-    pack.dat.iRoll = roll.i;
-    pack.dat.dRoll = roll.d;
-    pack.dat.pYaw = yaw.p;
-    pack.dat.iYaw = yaw.i;
-    pack.dat.dYaw = yaw.d;
-    pack.dat.ch1 = frame.pilot.roll;
-    pack.dat.ch2 = frame.pilot.pitch;
-    pack.dat.ch3 = frame.pilot.throttle;
-    pack.dat.ch4 = frame.pilot.yaw;
-    pack.dat.ch5 = frame.pilot.mode;
-    pack.dat.ch6 = frame.pilot.arm;
-    pack.dat.flCommand = frame.motors.fl;
-    pack.dat.frCommand = frame.motors.fr;
-    pack.dat.blCommand = frame.motors.bl;
-    pack.dat.brCommand = frame.motors.br;
-
-    transmit(pack.bytes, sizeof(pack.bytes));
+    TelemetryWire wire = encodeTelemetry(frame, millis());
+    transmit(reinterpret_cast<uint8_t *>(&wire), sizeof(wire));
 }
 #endif // ENABLE_RADIO
 
@@ -281,7 +223,7 @@ void setup() {
 }
 
 void loop() {
-    Orientation orientation = getOrientation();
+    ImuReading imu = readImu();
 
 #ifdef ENABLE_RC
     readChannelInputs();
@@ -299,10 +241,7 @@ void loop() {
 
     PilotInput pilot = { channelValues[0], channelValues[1], channelValues[2],
                          channelValues[3], channelValues[4], channelValues[5] };
-    StepResult out = controller.step(pilot,
-                                     { orientation.pitch, orientation.roll, orientation.yaw },
-                                     { orientation.pitchRate, orientation.rollRate, orientation.yawRate },
-                                     dt);
+    StepResult out = controller.step(pilot, imu.attitude, imu.rates, dt);
 
 #ifdef ENABLE_MOTORS
     writeMotors(out.motors.fl, out.motors.fr, out.motors.bl, out.motors.br);
