@@ -13,11 +13,7 @@
 #endif
 
 #include "config.h"
-#include "flight_math.h"
-#include "heading_hold.h"
-#include "mix.h"
-#include "pid.h"
-#include "setpoint.h"
+#include "flight_controller.h"
 
 // ── Serial Debug ────────────────────────────────────────────────────────────
 #define SERIAL_DEBUG
@@ -42,6 +38,7 @@
 #define RADIO_TRANSMIT_INTERVAL 10
 
 // ── Data Types ──────────────────────────────────────────────────────────────
+// Radio frame layout, as the base radio decodes it.
 struct Orientation {
     float pitch;
     float roll;
@@ -85,14 +82,8 @@ unsigned int loopIndex = 0;
 int channelValues[6] = {};        // ch1–ch6
 int throttleHistory[THROTTLE_AVG_SIZE] = {};
 
-AxisPid pitchPid(PITCH_GAINS);
-AxisPid rollPid(ROLL_GAINS);
-AxisPid yawPid(YAW_GAINS);
-float pitchTarget = 0;
-float rollTarget = 0;
-HeadingHold headingHold;
+FlightController controller;
 
-bool wasArmed = false;
 bool headerPrinted = false;
 unsigned long lastLoopMicros = 0;
 
@@ -183,16 +174,19 @@ void writeMotors(float fl, float fr, float bl, float br) {
 // ── Telemetry ───────────────────────────────────────────────────────────────
 
 #ifdef ENABLE_RADIO
-void transmitTelemetry(float fl, float fr, float bl, float br,
-                       const Orientation &ori,
-                       const PidResult &pitch, const PidResult &roll, const PidResult &yaw) {
+void transmitTelemetry(const TelemetryFrame &frame) {
+    const Mix &mix = frame.mix;
+    const PidResult &pitch = frame.pitch;
+    const PidResult &roll = frame.roll;
+    const PidResult &yaw = frame.yaw;
     RadioPacket pack;
     pack.dat.elapsed = millis();
-    pack.dat.flOutput = fl;
-    pack.dat.frOutput = fr;
-    pack.dat.blOutput = bl;
-    pack.dat.brOutput = br;
-    pack.dat.orientation = ori;
+    pack.dat.flOutput = mix.fl;
+    pack.dat.frOutput = mix.fr;
+    pack.dat.blOutput = mix.bl;
+    pack.dat.brOutput = mix.br;
+    pack.dat.orientation = { frame.attitude.pitch, frame.attitude.roll, frame.attitude.yaw,
+                             frame.rates.pitch, frame.rates.roll, frame.rates.yaw };
     pack.dat.pPitch = pitch.p;
     pack.dat.iPitch = pitch.i;
     pack.dat.dPitch = pitch.d;
@@ -202,20 +196,23 @@ void transmitTelemetry(float fl, float fr, float bl, float br,
     pack.dat.pYaw = yaw.p;
     pack.dat.iYaw = yaw.i;
     pack.dat.dYaw = yaw.d;
-    pack.dat.ch1 = channelValues[0];
-    pack.dat.ch2 = channelValues[1];
-    pack.dat.ch3 = channelValues[2];
-    pack.dat.ch4 = channelValues[3];
-    pack.dat.ch5 = channelValues[4];
-    pack.dat.ch6 = channelValues[5];
+    pack.dat.ch1 = frame.pilot.roll;
+    pack.dat.ch2 = frame.pilot.pitch;
+    pack.dat.ch3 = frame.pilot.throttle;
+    pack.dat.ch4 = frame.pilot.yaw;
+    pack.dat.ch5 = frame.pilot.mode;
+    pack.dat.ch6 = frame.pilot.arm;
 
     transmit(pack.bytes, sizeof(pack.bytes));
 }
 #endif // ENABLE_RADIO
 
-void printSerialDebug(float fl, float fr, float bl, float br,
-                      const Orientation &ori,
-                      const PidResult &pitch, const PidResult &roll, const PidResult &yaw) {
+void printSerialDebug(const TelemetryFrame &frame) {
+    const Mix &mix = frame.mix;
+    const Attitude &ori = frame.attitude;
+    const PidResult &pitch = frame.pitch;
+    const PidResult &roll = frame.roll;
+    const PidResult &yaw = frame.yaw;
     if (!headerPrinted) {
         headerPrinted = true;
         PLN("");
@@ -223,10 +220,10 @@ void printSerialDebug(float fl, float fr, float bl, float br,
     }
 
     P(millis()); P(",");
-    PFLOAT(fr, 4); P(",");
-    PFLOAT(fl, 4); P(",");
-    PFLOAT(br, 4); P(",");
-    PFLOAT(bl, 4); P(",");
+    PFLOAT(mix.fr, 4); P(",");
+    PFLOAT(mix.fl, 4); P(",");
+    PFLOAT(mix.br, 4); P(",");
+    PFLOAT(mix.bl, 4); P(",");
     PFLOAT(ori.pitch, 4); P(",");
     PFLOAT(ori.roll, 4); P(",");
     PFLOAT(ori.yaw, 4); P(",");
@@ -239,12 +236,12 @@ void printSerialDebug(float fl, float fr, float bl, float br,
     PFLOAT(yaw.p, 4); P(",");
     PFLOAT(yaw.i, 4); P(",");
     PFLOAT(yaw.d, 4); P(",");
-    P(channelValues[0]); P(",");
-    P(channelValues[1]); P(",");
-    P(channelValues[2]); P(",");
-    P(channelValues[3]); P(",");
-    P(channelValues[4]); P(",");
-    P(channelValues[5]); PLN("");
+    P(frame.pilot.roll); P(",");
+    P(frame.pilot.pitch); P(",");
+    P(frame.pilot.throttle); P(",");
+    P(frame.pilot.yaw); P(",");
+    P(frame.pilot.mode); P(",");
+    P(frame.pilot.arm); PLN("");
 }
 
 // ── Arduino Entry Points ────────────────────────────────────────────────────
@@ -310,51 +307,30 @@ void loop() {
     channelValues[3] = 1500; // Yaw mid-stick
 #endif
 
-    // Detect arm transition and reset PID state
-    bool isArmed = channelValues[5] >= ARM_THRESHOLD;
-    if (isArmed && !wasArmed) {
-        pitchPid.reset();
-        rollPid.reset();
-        yawPid.reset();
-        headingHold.reset(orientation.yaw);
-    }
-    wasArmed = isArmed;
-
-    // Map RC stick inputs to target angles
-    rollTarget  = stickToAngleSetpoint(channelValues[0]);
-    pitchTarget = stickToAngleSetpoint(channelValues[1]);
-
-    // Yaw stick turns the heading setpoint
     unsigned long nowMicros = micros();
     float dt = (nowMicros - lastLoopMicros) / 1000000.0f;
     lastLoopMicros = nowMicros;
-    headingHold.advance(channelValues[3], dt);
 
-    // Compute PID for each axis
-    PidResult pitch = pitchPid.update(pitchTarget, orientation.pitch, orientation.pitchRate);
-    PidResult roll  = rollPid.update(rollTarget, orientation.roll, orientation.rollRate);
-
-    // Yaw sees the wrapped error: the setpoint passed is the measured heading
-    // plus that error, so the controller's own subtraction gives it back.
-    float yawError = headingHold.error(orientation.yaw);
-    PidResult yaw = yawPid.update(orientation.yaw + yawError, orientation.yaw, orientation.yawRate);
-
-    Mix mix = computeMix(channelValues[2], { pitch.output, roll.output, yaw.output });
-    float fl = mix.fl, fr = mix.fr, bl = mix.bl, br = mix.br;
+    PilotInput pilot = { channelValues[0], channelValues[1], channelValues[2],
+                         channelValues[3], channelValues[4], channelValues[5] };
+    StepResult out = controller.step(pilot,
+                                     { orientation.pitch, orientation.roll, orientation.yaw },
+                                     { orientation.pitchRate, orientation.rollRate, orientation.yawRate },
+                                     dt);
 
 #ifdef ENABLE_MOTORS
-    writeMotors(fl, fr, bl, br);
+    writeMotors(out.motors.fl, out.motors.fr, out.motors.bl, out.motors.br);
 #endif
 
     loopIndex++;
 
 #ifdef ENABLE_RADIO
     if (loopIndex % RADIO_TRANSMIT_INTERVAL == 0) {
-        transmitTelemetry(fl, fr, bl, br, orientation, pitch, roll, yaw);
+        transmitTelemetry(out.telemetry);
     }
 #endif
 
-    printSerialDebug(fl, fr, bl, br, orientation, pitch, roll, yaw);
+    printSerialDebug(out.telemetry);
 
 #ifdef ENABLE_GPS
     // Read and print GPS data
