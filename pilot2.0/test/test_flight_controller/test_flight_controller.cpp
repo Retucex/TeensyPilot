@@ -1,6 +1,4 @@
-// Tests through the core's one entry point, FlightController::step. They pin
-// pilot2.0's behaviour before the arm check moved into the core: the motor
-// commands still equal the mix, and the ESC driver applies the arm check.
+// Tests through the core's one entry point, FlightController::step.
 #include <unity.h>
 #include "flight_controller.h"
 
@@ -37,7 +35,7 @@ void test_level_hover_gives_every_motor_the_throttle() {
     FlightController fc;
     fc.step(sticks(ARMED_US), { 0, 0, 0 }, { 0, 0, 0 }, DT);
     StepResult out = fc.step(sticks(ARMED_US), { 0, 0, 0 }, { 0, 0, 0 }, DT);
-    TEST_ASSERT_EQUAL_FLOAT(1500, out.motors.fl);
+    TEST_ASSERT_EQUAL_FLOAT(1500, out.motors.fl);   // Armed: motors follow the mix
     TEST_ASSERT_EQUAL_FLOAT(1500, out.motors.fr);
     TEST_ASSERT_EQUAL_FLOAT(1500, out.motors.bl);
     TEST_ASSERT_EQUAL_FLOAT(1500, out.motors.br);
@@ -50,8 +48,46 @@ void test_disarmed_tilt_still_computes_the_mix() {
     TEST_ASSERT_EQUAL_FLOAT(-5, out.telemetry.pitch.p);
     TEST_ASSERT_EQUAL_FLOAT(1495, out.telemetry.mix.fl);
     TEST_ASSERT_EQUAL_FLOAT(1505, out.telemetry.mix.bl);
-    // Not yet gated in the core.
-    TEST_ASSERT_EQUAL_FLOAT(out.telemetry.mix.fl, out.motors.fl);
+}
+
+static void assertAllStop(const MotorCommands &m) {
+    TEST_ASSERT_EQUAL_FLOAT(ESC_STOP_US, m.fl);
+    TEST_ASSERT_EQUAL_FLOAT(ESC_STOP_US, m.fr);
+    TEST_ASSERT_EQUAL_FLOAT(ESC_STOP_US, m.bl);
+    TEST_ASSERT_EQUAL_FLOAT(ESC_STOP_US, m.br);
+}
+
+void test_disarmed_full_stick_gives_all_stop_and_a_non_zero_mix() {
+    FlightController fc;
+    PilotInput full = { 2000, 2000, 2000, 2000, 1500, DISARMED_US };
+    StepResult out = fc.step(full, { 10, -10, 0 }, { 0, 0, 0 }, DT);
+    assertAllStop(out.motors);
+    TEST_ASSERT_NOT_EQUAL(0, out.telemetry.mix.fl);
+    TEST_ASSERT_NOT_EQUAL(0, out.telemetry.mix.br);
+}
+
+void test_frame_carries_mix_and_motor_commands() {
+    FlightController fc;
+    StepResult disarmed = fc.step(sticks(DISARMED_US), { 10, 0, 0 }, { 0, 0, 0 }, DT);
+    assertAllStop(disarmed.telemetry.motors);
+    TEST_ASSERT_EQUAL_FLOAT(1495, disarmed.telemetry.mix.fl);
+
+    StepResult armed = fc.step(sticks(ARMED_US), { 10, 0, 0 }, { 0, 0, 0 }, DT);
+    TEST_ASSERT_EQUAL_FLOAT(armed.telemetry.mix.fl, armed.telemetry.motors.fl);
+    TEST_ASSERT_EQUAL_FLOAT(armed.telemetry.mix.br, armed.telemetry.motors.br);
+    TEST_ASSERT_EQUAL_MEMORY(&armed.motors, &armed.telemetry.motors, sizeof(MotorCommands));
+}
+
+void test_disarming_stops_the_motors_on_that_step() {
+    FlightController fc;
+    fc.step(sticks(ARMED_US, 1800), { 0, 0, 0 }, { 0, 0, 0 }, DT);
+    assertAllStop(fc.step(sticks(DISARMED_US, 1800), { 0, 0, 0 }, { 0, 0, 0 }, DT).motors);
+}
+
+void test_armed_mix_above_the_range_is_limited() {
+    FlightController fc;
+    StepResult out = fc.step(sticks(ARMED_US, 1999), { -10, 0, 0 }, { 0, 0, 0 }, DT);
+    TEST_ASSERT_EQUAL_FLOAT(CLAMP_MAX, out.motors.fl);  // 1999 + 5 is limited
 }
 
 void test_arm_edge_clears_history_and_holds_the_current_heading() {
@@ -96,6 +132,10 @@ int main() {
     RUN_TEST(test_disarmed_tilt_still_computes_the_mix);
     RUN_TEST(test_arm_edge_clears_history_and_holds_the_current_heading);
     RUN_TEST(test_no_reset_while_staying_armed);
+    RUN_TEST(test_disarmed_full_stick_gives_all_stop_and_a_non_zero_mix);
+    RUN_TEST(test_frame_carries_mix_and_motor_commands);
+    RUN_TEST(test_disarming_stops_the_motors_on_that_step);
+    RUN_TEST(test_armed_mix_above_the_range_is_limited);
     RUN_TEST(test_frame_carries_attitude_rates_and_pilot_input);
     return UNITY_END();
 }

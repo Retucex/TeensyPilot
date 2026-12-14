@@ -26,6 +26,7 @@ constexpr float RF95_FREQ = 434.0f;
 
 // ── Arming ──────────────────────────────────────────────────────────────────
 constexpr int ARM_THRESHOLD = 1900; // µs on the arm switch channel
+constexpr float ESC_STOP_US = 0;    // µs sent to every ESC while Disarmed
 
 // ── Attitude Control ────────────────────────────────────────────────────────
 struct PidGains {

@@ -46,6 +46,7 @@ struct TelemetryFrame {
     PidResult yaw;
     PilotInput pilot;
     Mix mix;
+    MotorCommands motors;
 };
 
 struct StepResult {
@@ -58,10 +59,8 @@ struct StepResult {
 class FlightController {
 public:
     // One control step. On the step that becomes Armed, it clears every axis's
-    // history and holds the current heading.
-    //
-    // The motor commands equal the mix: the arm check is still applied by the
-    // ESC driver.
+    // history and holds the current heading. While Armed the motor commands
+    // follow the mix; while Disarmed every motor command is stop.
     StepResult step(const PilotInput &pilot, const Attitude &attitude, const BodyRates &rates, float dt);
 
     bool armed() const { return armed_; }

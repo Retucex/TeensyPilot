@@ -59,7 +59,10 @@ struct Data {
     float pRoll, iRoll, dRoll;
     float pYaw, iYaw, dYaw;
     float ch1, ch2, ch3, ch4, ch5, ch6;
+    float flCommand, frCommand, blCommand, brCommand; // after the arm check
 };
+// The base radio decodes this layout: change both together.
+static_assert(sizeof(Data) == 120, "radio frame size changed: update the base radio's decoder");
 
 union RadioPacket {
     Data dat;
@@ -155,18 +158,12 @@ void readChannelInputs() {
 // ── Motor Output ────────────────────────────────────────────────────────────
 #ifdef ENABLE_MOTORS
 
+// Sends each motor its command. The arm check is the flight core's job.
 void writeMotors(float fl, float fr, float bl, float br) {
-    if (channelValues[5] >= ARM_THRESHOLD) {
-        escFL.writeMicroseconds(fl);
-        escFR.writeMicroseconds(fr);
-        escBL.writeMicroseconds(bl);
-        escBR.writeMicroseconds(br);
-    } else {
-        escFL.writeMicroseconds(0);
-        escFR.writeMicroseconds(0);
-        escBL.writeMicroseconds(0);
-        escBR.writeMicroseconds(0);
-    }
+    escFL.writeMicroseconds(fl);
+    escFR.writeMicroseconds(fr);
+    escBL.writeMicroseconds(bl);
+    escBR.writeMicroseconds(br);
 }
 
 #endif // ENABLE_MOTORS
@@ -202,6 +199,10 @@ void transmitTelemetry(const TelemetryFrame &frame) {
     pack.dat.ch4 = frame.pilot.yaw;
     pack.dat.ch5 = frame.pilot.mode;
     pack.dat.ch6 = frame.pilot.arm;
+    pack.dat.flCommand = frame.motors.fl;
+    pack.dat.frCommand = frame.motors.fr;
+    pack.dat.blCommand = frame.motors.bl;
+    pack.dat.brCommand = frame.motors.br;
 
     transmit(pack.bytes, sizeof(pack.bytes));
 }
@@ -216,7 +217,7 @@ void printSerialDebug(const TelemetryFrame &frame) {
     if (!headerPrinted) {
         headerPrinted = true;
         PLN("");
-        PLN("t,fr,fl,br,bl,pitch,roll,yaw,pp,pi,pd,rp,ri,rd,yp,yi,yd,ch1,ch2,ch3,ch4,ch5,ch6");
+        PLN("t,fr,fl,br,bl,pitch,roll,yaw,pp,pi,pd,rp,ri,rd,yp,yi,yd,ch1,ch2,ch3,ch4,ch5,ch6,mfl,mfr,mbl,mbr");
     }
 
     P(millis()); P(",");
@@ -241,7 +242,11 @@ void printSerialDebug(const TelemetryFrame &frame) {
     P(frame.pilot.throttle); P(",");
     P(frame.pilot.yaw); P(",");
     P(frame.pilot.mode); P(",");
-    P(frame.pilot.arm); PLN("");
+    P(frame.pilot.arm); P(",");
+    PFLOAT(frame.motors.fl, 4); P(",");
+    PFLOAT(frame.motors.fr, 4); P(",");
+    PFLOAT(frame.motors.bl, 4); P(",");
+    PFLOAT(frame.motors.br, 4); PLN("");
 }
 
 // ── Arduino Entry Points ────────────────────────────────────────────────────
@@ -283,7 +288,7 @@ void setup() {
 
     // Arm ESCs at zero. The delay stays in every build so startup timing matches.
 #ifdef ENABLE_MOTORS
-    writeMotors(0, 0, 0, 0);
+    writeMotors(ESC_STOP_US, ESC_STOP_US, ESC_STOP_US, ESC_STOP_US);
 #endif
     delay(2000);
 

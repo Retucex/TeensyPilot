@@ -30,6 +30,9 @@ StepResult FlightController::step(const PilotInput &pilot, const Attitude &attit
     frame.yaw = yaw_.update(attitude.yaw + yawError, attitude.yaw, rates.yaw);
 
     frame.mix = computeMix(pilot.throttle, { frame.pitch.output, frame.roll.output, frame.yaw.output });
-    out.motors = { frame.mix.fl, frame.mix.fr, frame.mix.bl, frame.mix.br };
+    out.motors = armed_
+        ? MotorCommands{ frame.mix.fl, frame.mix.fr, frame.mix.bl, frame.mix.br }
+        : MotorCommands{ ESC_STOP_US, ESC_STOP_US, ESC_STOP_US, ESC_STOP_US };
+    frame.motors = out.motors;
     return out;
 }
