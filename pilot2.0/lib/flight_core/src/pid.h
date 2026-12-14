@@ -12,25 +12,22 @@ struct PidResult {
 
 // The attitude controller for one axis (pitch, roll or yaw), with its own gains.
 //
-// Keeps pilot2.0's behaviour as it was before extraction:
-// - the "integral" is the sum of the last HISTORY errors, clamped to
-//   ±I_CLAMP, with no time scaling;
-// - the D term is -kd times the gyro rate, not the error's derivative.
+// The integral is error x dt, accumulated in deg·s and limited to ±I_CLAMP, so
+// the same error held for the same time gives the same integral at any loop
+// rate. The D term is -kd times the gyro rate, not the error's derivative.
 class AxisPid {
 public:
-    static constexpr int HISTORY = 10;
-
     explicit AxisPid(const PidGains &gains) : gains_(gains) {}
 
-    // One controller step. The integral reads the history before this
-    // step's error is stored.
-    PidResult update(float setpoint, float measured, float gyroRate);
+    // One controller step over dt seconds. The I term uses the integral up to
+    // the previous step; this step's error is added after. A dt outside
+    // (0, 0.1) s adds nothing.
+    PidResult update(float setpoint, float measured, float gyroRate, float dt);
 
-    // Forgets the error history (on the arm edge).
-    void reset();
+    // Clears the integral (on the arm edge).
+    void reset() { integral_ = 0; }
 
 private:
     PidGains gains_;
-    float errors_[HISTORY] = {};
-    int next_ = 0;
+    float integral_ = 0;
 };

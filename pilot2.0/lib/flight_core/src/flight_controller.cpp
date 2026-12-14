@@ -21,13 +21,13 @@ StepResult FlightController::step(const PilotInput &pilot, const Attitude &attit
     frame.attitude = attitude;
     frame.rates = rates;
     frame.pilot = pilot;
-    frame.pitch = pitch_.update(pitchSetpoint, attitude.pitch, rates.pitch);
-    frame.roll = roll_.update(rollSetpoint, attitude.roll, rates.roll);
+    frame.pitch = pitch_.update(pitchSetpoint, attitude.pitch, rates.pitch, dt);
+    frame.roll = roll_.update(rollSetpoint, attitude.roll, rates.roll, dt);
 
     // Yaw sees the wrapped error: the setpoint passed is the measured heading
     // plus that error, so the controller's own subtraction gives it back.
     const float yawError = heading_.error(attitude.yaw);
-    frame.yaw = yaw_.update(attitude.yaw + yawError, attitude.yaw, rates.yaw);
+    frame.yaw = yaw_.update(attitude.yaw + yawError, attitude.yaw, rates.yaw, dt);
 
     frame.mix = computeMix(pilot.throttle, { frame.pitch.output, frame.roll.output, frame.yaw.output });
     out.motors = armed_

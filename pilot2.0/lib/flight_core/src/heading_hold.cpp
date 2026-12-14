@@ -1,10 +1,11 @@
 #include "heading_hold.h"
 
 #include "angle_wrap.h"
+#include "flight_math.h"
 #include "setpoint.h"
 
 void HeadingHold::advance(int yawStickUs, float dt) {
-    if (dt > 0 && dt < 0.1f) {
+    if (plausibleStep(dt)) {
         setpoint_ = wrapHeading(setpoint_ + stickToYawRate(yawStickUs) * dt);
     }
 }

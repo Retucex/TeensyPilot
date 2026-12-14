@@ -110,7 +110,7 @@ void test_no_reset_while_staying_armed() {
     FlightController fc;
     fc.step(sticks(ARMED_US), { 10, 0, 0 }, { 0, 0, 0 }, DT);
     StepResult out = fc.step(sticks(ARMED_US), { 10, 0, 0 }, { 0, 0, 0 }, DT);
-    TEST_ASSERT_EQUAL_FLOAT(-1, out.telemetry.pitch.i);     // 0.1 * -10 from the first step
+    TEST_ASSERT_EQUAL_FLOAT(-0.01f, out.telemetry.pitch.i); // 0.1 * -10° * 0.01 s from the first step
 }
 
 void test_frame_carries_attitude_rates_and_pilot_input() {
