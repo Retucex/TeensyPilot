@@ -28,10 +28,16 @@ void test_clamps_match_the_baseline() {
     TEST_ASSERT_EQUAL_FLOAT(180.0f, YAW_RATE_MAX);
 }
 
+// ESCs read 0 µs as a lost signal, not as stop; ~1000 µs is the stop pulse.
+void test_stop_is_a_valid_esc_pulse() {
+    TEST_ASSERT_EQUAL_FLOAT(1000.0f, ESC_STOP_US);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_every_axis_starts_with_the_baseline_gains);
     RUN_TEST(test_mixer_bias_is_neutral_on_every_motor);
     RUN_TEST(test_clamps_match_the_baseline);
+    RUN_TEST(test_stop_is_a_valid_esc_pulse);
     return UNITY_END();
 }

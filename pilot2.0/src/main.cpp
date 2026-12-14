@@ -263,6 +263,8 @@ void setup() {
     escFR.attach(FRONT_RIGHT_MOTOR_SIGNAL);
     escBL.attach(BACK_LEFT_MOTOR_SIGNAL);
     escBR.attach(BACK_RIGHT_MOTOR_SIGNAL);
+    // attach() starts each output at Servo's 1500 µs default: send stop at once.
+    writeMotors(ESC_STOP_US, ESC_STOP_US, ESC_STOP_US, ESC_STOP_US);
 #endif
 
 #ifdef ENABLE_RC
@@ -286,10 +288,8 @@ void setup() {
     delay(1000);
     bno.setExtCrystalUse(true);
 
-    // Arm ESCs at zero. The delay stays in every build so startup timing matches.
-#ifdef ENABLE_MOTORS
-    writeMotors(ESC_STOP_US, ESC_STOP_US, ESC_STOP_US, ESC_STOP_US);
-#endif
+    // Give the ESCs time to see the stop pulse and arm. The delay stays in
+    // every build so startup timing matches.
     delay(2000);
 
 #ifdef ENABLE_GPS
