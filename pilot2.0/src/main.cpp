@@ -13,8 +13,8 @@
 #endif
 
 #include "config.h"
-#include "angle_wrap.h"
 #include "flight_math.h"
+#include "heading_hold.h"
 #include "mix.h"
 #include "pid.h"
 #include "setpoint.h"
@@ -90,7 +90,7 @@ AxisPid rollPid(ROLL_GAINS);
 AxisPid yawPid(YAW_GAINS);
 float pitchTarget = 0;
 float rollTarget = 0;
-float yawTarget = 0;
+HeadingHold headingHold;
 
 bool wasArmed = false;
 bool headerPrinted = false;
@@ -316,7 +316,7 @@ void loop() {
         pitchPid.reset();
         rollPid.reset();
         yawPid.reset();
-        yawTarget = orientation.yaw;
+        headingHold.reset(orientation.yaw);
     }
     wasArmed = isArmed;
 
@@ -324,14 +324,11 @@ void loop() {
     rollTarget  = stickToAngleSetpoint(channelValues[0]);
     pitchTarget = stickToAngleSetpoint(channelValues[1]);
 
-    // Yaw stick controls rotation rate, integrated into heading target
+    // Yaw stick turns the heading setpoint
     unsigned long nowMicros = micros();
     float dt = (nowMicros - lastLoopMicros) / 1000000.0f;
     lastLoopMicros = nowMicros;
-    if (dt > 0 && dt < 0.1f) { // sanity check
-        float yawStickRate = stickToYawRate(channelValues[3]);
-        yawTarget = wrapHeading(yawTarget + yawStickRate * dt);
-    }
+    headingHold.advance(channelValues[3], dt);
 
     // Compute PID for each axis
     PidResult pitch = pitchPid.update(pitchTarget, orientation.pitch, orientation.pitchRate);
@@ -339,7 +336,7 @@ void loop() {
 
     // Yaw sees the wrapped error: the setpoint passed is the measured heading
     // plus that error, so the controller's own subtraction gives it back.
-    float yawError = wrapAngleError(yawTarget - orientation.yaw);
+    float yawError = headingHold.error(orientation.yaw);
     PidResult yaw = yawPid.update(orientation.yaw + yawError, orientation.yaw, orientation.yawRate);
 
     Mix mix = computeMix(channelValues[2], { pitch.output, roll.output, yaw.output });
