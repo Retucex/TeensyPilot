@@ -5,9 +5,11 @@
 namespace {
 
 // Linear map of a stick pulse onto [-limit, limit], centred stick at 0. Keeps
-// fractions; like map(), it does not limit a pulse outside the stick range.
+// fractions. A pulse outside the stick range, including a lost one (0 µs),
+// counts as the nearest end of it, so the result never exceeds the limit.
 float stickToRange(int stickUs, float limit) {
-    const float travel = (stickUs - STICK_MIN_US) / float(STICK_MAX_US - STICK_MIN_US);
+    const int clamped = stickUs < STICK_MIN_US ? STICK_MIN_US : stickUs > STICK_MAX_US ? STICK_MAX_US : stickUs;
+    const float travel = (clamped - STICK_MIN_US) / float(STICK_MAX_US - STICK_MIN_US);
     return -limit + travel * 2 * limit;
 }
 
