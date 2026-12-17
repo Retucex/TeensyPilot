@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-17T19:39:22Z'
-updated_date: '2026-12-17T19:41:20Z'
+updated_date: '2026-12-17T19:47:36Z'
 labels:
   - teensypilot
   - clamp-stick-pulses
@@ -14,7 +14,7 @@ dependencies: []
 references:
   - groma:teensypilot-pilot2-0-lib-flight-core-src-setpoint-09f9f608
 documentation:
-  - openspec/changes/clamp-stick-pulses/proposal.md
+  - openspec/changes/archive/2026-12-17-clamp-stick-pulses/proposal.md
 ordinal: 13000
 ---
 
